@@ -1184,6 +1184,29 @@ fn set_meta_coalesced_with_observe_persists_parked_and_keep() {
     assert_eq!(v["keep"], true);
 }
 
+/// Claude Code asks the terminal for XTVERSION and the cursor position; an
+/// attached viewer's answers must not look like a draft being typed.
+#[test]
+fn terminal_replies_do_not_set_last_input_at() {
+    let handle = spawn_pty_host("/bin/sh", &[]).expect("failed to spawn");
+    let mut client = connect(&handle.socket_path).expect("connect failed");
+    client.send_resume(0.0).expect("send_resume failed");
+    client.wait_for_message(WS_MSG_SYNC, Duration::from_secs(2)).expect("no SYNC");
+
+    client.send_data(b"\x1bP>|xterm.js(5.5.0)\x1b\\\x1b[12;1R").expect("send replies");
+    client.send_data(b"\x1b[?12;1R").expect("send DECXCPR");
+    client.send_data(b"\x1b[I\x1b[?62;22c\x1b[3;7R\x1bP>|MaxPane\x1b\\").expect("send mixed");
+    // The metrics tick merges lastInputAt within 1s and the JSON flush runs
+    // every 5s, so a counted reply would be on disk by now.
+    std::thread::sleep(Duration::from_millis(6500));
+    let v = read_session_json(&handle.session_path).expect("read");
+    assert!(v.get("lastInputAt").is_none(), "terminal replies counted as input: {:?}", v);
+
+    client.send_data(b"x").expect("send keystroke");
+    let v = wait_for_json(&handle, |v| v["lastInputAt"].as_u64().unwrap_or(0) > 0);
+    assert!(v["lastInputAt"].as_u64().unwrap() >= v["createdAt"].as_u64().unwrap());
+}
+
 #[test]
 fn last_input_at_and_foreground_pid_are_recorded() {
     let handle = spawn_pty_host("/bin/sh", &[]).expect("failed to spawn");

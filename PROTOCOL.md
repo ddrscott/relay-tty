@@ -82,7 +82,7 @@ pty-host is the only writer of `~/.relay-tty/sessions/<id>.json`. Clients change
 | Field | Type | Meaning |
 |-------|------|---------|
 | `foregroundPid` | number (omitted when the shell is in front) | Process-group leader of the foreground job, alongside `foregroundProcess`. The file is rewritten immediately when it changes. |
-| `lastInputAt` | number (epoch ms, omitted until the first keystroke) | When a client last wrote input to the pty. Focus reports, SGR mouse reports, and the terminal's replies to queries (DA, DECRPM, kitty flags, OSC) don't count, because terminals send those without anyone typing. |
+| `lastInputAt` | number (epoch ms, omitted until the first keystroke) | When a client last wrote input to the pty. Focus reports, mouse reports (SGR and X10), and the terminal's replies to queries (DA, DECRPM, kitty flags, OSC, XTVERSION `DCS >\| … ST`, cursor position `CSI row;col R` and `CSI ? row;col R`, window size `CSI 4/6/8;h;w t`) don't count, because terminals send those without anyone typing. `CSI 1;<2-16> R` still counts, because xterm sends Shift, Alt, or Ctrl+F3 that way, and a draft that goes unnoticed costs more than one that isn't there. |
 | `parked` | object (omitted when not parked) | Set by `relay park` through `SET_META`: `{agent: "claude", sessionId, cwd, flags, name?, parkedAt}`. `sessionId` is the Claude Code conversation, `flags` the launch flags a resume passes back. Cleared by `relay unpark`. |
 | `keep` | boolean (omitted when false) | Set by `relay keep` through `SET_META`. Auto-park and `relay park --idle` skip the session. |
 
