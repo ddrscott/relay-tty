@@ -2856,9 +2856,16 @@ fn parse_procargs2(bytes: &[u8]) -> Option<Vec<String>> {
 /// Whether client DATA is a keystroke for `lastInputAt`. Terminals send some
 /// sequences on their own: focus reports (CSI I / CSI O), SGR mouse reports
 /// (CSI < ... M/m), replies to the program's queries (DA1/DA2 `CSI ? ... c`,
-/// `CSI > ... c`, DECRPM `CSI ? ... $ y`, kitty flags `CSI ? ... u`) and OSC
-/// replies (colors). Counting those would make attaching a browser, or
-/// glancing at a window, look like typing a draft.
+/// `CSI > ... c`, DECRPM `CSI ? ... $ y`, kitty flags `CSI ? ... u`, cursor
+/// position `CSI row ; col R` and `CSI ? row ; col R`, window size
+/// `CSI 4/6/8 ; h ; w t`, XTVERSION `DCS > | ... ST`), X10 mouse reports
+/// (`CSI M` + 3 bytes) and OSC replies (colors). Counting those would make
+/// attaching a browser, or glancing at a window, look like typing a draft.
+///
+/// `CSI 1 ; <mod> R` with a modifier of 2..=16 is also how xterm sends a
+/// modified F3 (Shift+F3 is `CSI 1;2R`), so that one shape still counts as a
+/// keystroke: a missed draft gets a message glued onto it, while a false one
+/// only delays the message. Unmodified F3 is `SS3 R` and never collides.
 fn counts_as_input(data: &[u8]) -> bool {
     let mut i = 0;
     while i < data.len() {
@@ -2890,8 +2897,26 @@ fn terminal_report_len(s: &[u8]) -> Option<usize> {
         }
         return None;
     }
+    if s[1] == b'P' {
+        // XTVERSION reply: DCS > | name(version) ST
+        if s.get(2) != Some(&b'>') || s.get(3) != Some(&b'|') {
+            return None;
+        }
+        let mut j = 4;
+        while j + 1 < s.len() {
+            if s[j] == 0x1b {
+                return if s[j + 1] == b'\\' { Some(j + 2) } else { None };
+            }
+            j += 1;
+        }
+        return None;
+    }
     if s[1] != b'[' {
         return None;
+    }
+    if s[2] == b'M' {
+        // X10 mouse: CSI M Cb Cx Cy, each byte offset by 32
+        return if s.len() >= 6 && s[3..6].iter().all(|&b| b >= 0x20) { Some(6) } else { None };
     }
     let mut j = 2;
     while j < s.len() && (0x30..=0x3f).contains(&s[j]) {
@@ -2914,9 +2939,42 @@ fn terminal_report_len(s: &[u8]) -> Option<usize> {
         b'c' => lead == Some(b'?') || lead == Some(b'>'),
         b'u' => lead == Some(b'?'),
         b'y' => inter == b"$",
+        b'R' => inter.is_empty() && is_cursor_report(params),
+        b't' => inter.is_empty() && is_window_size_report(params),
         _ => false,
     };
     if report { Some(j + 1) } else { None }
+}
+
+/// `row ; col` (CPR) or `? row ; col [; page]` (DECXCPR) parameters of a
+/// `CSI ... R`. `1 ; 2..=16` without `?` is a modified F3, not a report.
+fn is_cursor_report(params: &[u8]) -> bool {
+    let (decx, body) = match params.first() {
+        Some(b'?') => (true, &params[1..]),
+        _ => (false, params),
+    };
+    let nums: Vec<&[u8]> = body.split(|&b| b == b';').collect();
+    let all_digits = nums.iter().all(|n| !n.is_empty() && n.iter().all(u8::is_ascii_digit));
+    if !all_digits {
+        return false;
+    }
+    if decx {
+        return nums.len() == 2 || nums.len() == 3;
+    }
+    if nums.len() != 2 {
+        return false;
+    }
+    let modified_f3 = nums[0] == b"1"
+        && std::str::from_utf8(nums[1]).ok().and_then(|m| m.parse::<u32>().ok()).is_some_and(|m| (2..=16).contains(&m));
+    !modified_f3
+}
+
+/// XTWINOPS replies: `4;h;w` (pixels), `6;h;w` (cell pixels), `8;rows;cols`.
+fn is_window_size_report(params: &[u8]) -> bool {
+    let nums: Vec<&[u8]> = params.split(|&b| b == b';').collect();
+    nums.len() == 3
+        && matches!(nums[0], b"4" | b"6" | b"8")
+        && nums[1..].iter().all(|n| !n.is_empty() && n.iter().all(u8::is_ascii_digit))
 }
 
 /// Apply a SET_META payload: a JSON object whose `parked` key (object or
@@ -4721,6 +4779,50 @@ mod tests {
         assert!(!counts_as_input(b"\x1b]11;rgb:0000/0000/0000\x07\x1b]10;rgb:ffff/ffff/ffff\x1b\\"));
         assert!(counts_as_input(b"\x1b[1;5D"));
         assert!(counts_as_input(b"\x1b"));
+    }
+
+    #[test]
+    fn counts_as_input_ignores_xtversion_and_cursor_reports() {
+        // XTVERSION, alone and with either terminator form missing
+        assert!(!counts_as_input(b"\x1bP>|xterm.js(5.5.0)\x1b\\"));
+        assert!(!counts_as_input(b"\x1bP>|MaxPane 1.4\x1b\\"));
+        assert!(counts_as_input(b"\x1bP>|unterminated"));
+        assert!(counts_as_input(b"\x1bP>|x\x1bq"));
+        // Alt+Shift+P is ESC P, and stays a keystroke
+        assert!(counts_as_input(b"\x1bP"));
+        assert!(counts_as_input(b"\x1bPhello"));
+        // Cursor position, plain and DEC-private
+        assert!(!counts_as_input(b"\x1b[12;1R"));
+        assert!(!counts_as_input(b"\x1b[1;1R"));
+        assert!(!counts_as_input(b"\x1b[40;120R"));
+        assert!(!counts_as_input(b"\x1b[?12;1R"));
+        assert!(!counts_as_input(b"\x1b[?12;1;1R"));
+        assert!(!counts_as_input(b"\x1b[?1;5R"));
+        // ... back to back with each other and with other reports
+        assert!(!counts_as_input(b"\x1bP>|xterm.js(5.5.0)\x1b\\\x1b[12;1R"));
+        assert!(!counts_as_input(b"\x1b[12;1R\x1bP>|x\x1b\\\x1b[?62;22c\x1b[I"));
+        assert!(!counts_as_input(b"\x1b[?2026;2$y\x1b[3;7R\x1b]11;rgb:0/0/0\x07"));
+        // Modified F3 (Shift/Alt/Ctrl+F3 = CSI 1;2..16 R) is a keystroke
+        assert!(counts_as_input(b"\x1b[1;2R"));
+        assert!(counts_as_input(b"\x1b[1;5R"));
+        assert!(counts_as_input(b"\x1b[1;16R"));
+        assert!(!counts_as_input(b"\x1b[1;17R"));
+        // Malformed or bare R sequences count
+        assert!(counts_as_input(b"\x1b[R"));
+        assert!(counts_as_input(b"\x1b[5R"));
+        assert!(counts_as_input(b"\x1b[;5R"));
+        assert!(counts_as_input(b"\x1b[1;2;3R"));
+        // Typing after a report still counts
+        assert!(counts_as_input(b"\x1b[12;1Rhi"));
+        assert!(counts_as_input(b"\x1bP>|x\x1b\\a"));
+        // Window size and X10 mouse reports
+        assert!(!counts_as_input(b"\x1b[8;24;80t\x1b[4;480;640t\x1b[6;20;10t"));
+        assert!(counts_as_input(b"\x1b[8;24t"));
+        assert!(!counts_as_input(b"\x1b[M !!\x1b[M#!!"));
+        assert!(counts_as_input(b"\x1b[M !"));
+        // Real keystrokes still count
+        assert!(counts_as_input(b"\x1bOR"));
+        assert!(counts_as_input(b"\x1b[13~"));
     }
 
     fn meta_for_patch() -> SessionMeta {

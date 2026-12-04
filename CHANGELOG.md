@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Tapping the session title in the terminal view opens the session sidebar instead of the small dropdown picker, so you get the full list with grouping, sort, and filter
 
+### Fixed
+- An attached terminal answering Claude Code's version and cursor-position queries (XTVERSION, cursor position and window size reports) no longer counts as typing, so `relay park` and message senders stop reporting an unsent draft that isn't there
+
 ## [1.23.0] - 2026-09-15
 
 ### Changed
