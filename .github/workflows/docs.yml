@@ -6,10 +6,9 @@ on:
     paths:
       - 'docs/**'
       - '.github/workflows/docs.yml'
+  # No path filter: `build` is a required check on main, and a required check that
+  # never runs blocks the PR.
   pull_request:
-    paths:
-      - 'docs/**'
-      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 concurrency:

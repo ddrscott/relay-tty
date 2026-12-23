@@ -1,9 +1,15 @@
 version: 2
+# Patch and minor PRs merge themselves when CI passes
+# (workflows/dependabot-auto-merge.yml), so routine bumps wait until a release is
+# a week old. Security fixes skip the wait. `groups` cover routine bumps only
+# unless they say `applies-to: security-updates`.
 updates:
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: chore(deps)
     open-pull-requests-limit: 5
@@ -18,31 +24,69 @@ updates:
         patterns: ["react-router", "@react-router/*"]
       minor-and-patch:
         update-types: [minor, patch]
+      # Kept apart so a react-router fix that can't install alone doesn't hold
+      # up the rest.
+      react-router-security:
+        applies-to: security-updates
+        patterns: ["react-router", "@react-router/*"]
+        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /docs
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: chore(docs-deps)
     groups:
       docs:
         patterns: ["*"]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
 
   - package-ecosystem: cargo
     directory: /crates/pty-host
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: chore(deps)
     groups:
       minor-and-patch:
+        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # Screenshot tooling only (pyproject.toml). Security fixes, no routine bumps.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
         update-types: [minor, patch]
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: chore(ci)
     groups:

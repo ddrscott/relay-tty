@@ -1,0 +1,38 @@
+name: Dependabot auto-merge
+
+# Queues a Dependabot PR to merge itself once the checks required by the
+# "main: CI must pass" ruleset are green. That ruleset is what makes this safe:
+# without required checks, `gh pr merge --auto` merges right away.
+on: pull_request
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@v3
+
+      # Every package in the PR must be a known patch or minor bump. A major, or
+      # one whose size can't be worked out, waits for a person. So do workflow
+      # updates: GITHUB_TOKEN isn't allowed to merge changes to .github/workflows.
+      - name: Queue patch and minor updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          DEPS: ${{ steps.meta.outputs.updated-dependencies-json }}
+        run: |
+          if jq -e 'length > 0 and all(.[];
+              .packageEcosystem != "github_actions" and
+              (.updateType == "version-update:semver-patch" or
+               .updateType == "version-update:semver-minor"))' <<<"$DEPS"; then
+            gh pr merge --auto --squash "$PR_URL"
+          else
+            echo "Left for a person to review."
+            # An earlier push to this PR may have queued it.
+            gh pr merge --disable-auto "$PR_URL" || true
+          fi

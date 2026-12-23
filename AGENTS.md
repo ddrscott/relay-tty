@@ -37,7 +37,7 @@ It does not cover everything, and a PR should say which of these apply:
 
 - **Types in `app/`.** `npx react-router typegen && npx tsc --noEmit` has pre-existing errors, so it is not gated yet. Do not add new ones in files you touch.
 - **Mobile behavior.** Touch, virtual keyboards, and iOS/Android quirks need a real device or a mobile browser. If you could not check, say so in the PR.
-- **Docs.** The docs workflow builds the site when `docs/` changes. Run `npm run docs:build` locally.
+- **Docs.** The docs workflow builds the site on every PR. Run `npm run docs:build` locally.
 
 Tests must not depend on the machine they run on. CI has no `JWT_SECRET`, no `~/.relay-tty`, and no shell profile, so a test sets up what it needs, as `test/helpers/jwt-secret.ts` and the temp `HOME` in `test/cli-commands.integration.test.ts` do.
 
@@ -62,6 +62,7 @@ An issue carries at most one state label. Claim an issue by adding `in-progress`
 - Name branches `issue/<N>-<slug>` for issue work.
 - Commits follow Conventional Commits with the area as scope: `feat(tui): …`, `fix(pty-host): …`, `docs(changelog): …`, `test(client): …`. Scopes in use are `pty-host`, `cli`, `tui`, `web`, `client`, `server`, and `docs`.
 - Agents open pull requests as drafts, with `Fixes #N` on the first line and the body following `.github/pull_request_template.md`. A maintainer marks them ready and merges with squash or rebase, since merge commits are disabled to keep history linear. Agents never merge, and they never push to `main`. A ruleset blocks force-pushes to and deletion of `main`.
+- Dependabot is the exception: its patch and minor PRs merge themselves once `check` (both platforms) and the docs `build` pass (`.github/workflows/dependabot-auto-merge.yml`). Majors and GitHub Actions updates wait for a maintainer. The "main: CI must pass" ruleset requires those checks, and repo admins can bypass it.
 - Keep the diff to what the issue asks for. Put unrelated fixes you notice in a new issue.
 
 ## Changelog and docs
